@@ -1,0 +1,173 @@
+name: MedTech & Pharma Weekly RA/QA Regulatory Digest
+
+on:
+  schedule:
+    # Run every Monday at 08:00 UTC
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      keywords:
+        description: "Optional comma-separated keywords (e.g. insulin,pacemaker,catheter)"
+        required: false
+        default: ""
+        type: string
+      only_new:
+        description: "Only emit newly published records since last run"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  weekly-raqa-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch new UK MHRA & Health Canada regulatory notices and open RA/QA Issue
+        uses: actions/github-script@v7
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          RAQA_KEYWORDS: ${{ inputs.keywords || vars.RAQA_KEYWORDS || '' }}
+          ONLY_NEW: ${{ inputs.only_new || 'true' }}
+          STATE_STORE_NAME: ${{ vars.RAQA_STATE_STORE_NAME || 'github-medtech-raqa-state' }}
+        with:
+          script: |
+            const token = process.env.APIFY_TOKEN;
+            if (!token) {
+              core.setFailed('Missing APIFY_TOKEN repository secret.');
+              return;
+            }
+
+            const keywords = (process.env.RAQA_KEYWORDS || '')
+              .split(',')
+              .map((k) => k.trim())
+              .filter(Boolean);
+
+            const endpoint =
+              'https://api.apify.com/v2/acts/zclxsss~medtech-pharma-regulatory-monitor/run-sync-get-dataset-items?timeout=180';
+
+            const payload = {
+              enableUkMhra: true,
+              mhraDocumentTypes: ['medical_safety_alert', 'drug_safety_update'],
+              enableHealthCanadaRecalls: true,
+              enableHealthCanadaDpd: false,
+              enableEuEudamed: false,
+              keywords,
+              maxRecordsPerSource: 25,
+              onlyNewSinceLastRun: process.env.ONLY_NEW !== 'false',
+              stateStoreName: process.env.STATE_STORE_NAME,
+              stateKey: 'weekly-raqa-github-digest-v1',
+            };
+
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(payload),
+            });
+
+            if (!response.ok) {
+              const errText = await response.text();
+              core.setFailed(`Apify API error (${response.status}): ${errText}`);
+              return;
+            }
+
+            const records = await response.json();
+            if (!Array.isArray(records)) {
+              core.setFailed('Unexpected Apify dataset response format.');
+              return;
+            }
+
+            const highPriority = records.filter(
+              (r) => r.severity === 'CRITICAL' || r.severity === 'HIGH',
+            );
+
+            await core.summary
+              .addHeading('Weekly MedTech & Pharma RA/QA Regulatory Scan', 2)
+              .addRaw(
+                `Total new records emitted: **${records.length}** | CRITICAL/HIGH notices: **${highPriority.length}**\n\n`,
+              )
+              .write();
+
+            if (highPriority.length === 0) {
+              core.info(
+                `Scanned ${records.length} new record(s). No CRITICAL or HIGH UK MHRA / Health Canada notices to escalate.`,
+              );
+              return;
+            }
+
+            const ensureLabel = async (name, color, description) => {
+              try {
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                  color,
+                  description,
+                });
+              } catch (err) {
+                if (err.status !== 422) {
+                  core.warning(`Could not ensure label ${name}: ${err.message}`);
+                }
+              }
+            };
+
+            await ensureLabel('raqa-digest', '1D76DB', 'Weekly MedTech & Pharma regulatory intelligence digest');
+            await ensureLabel('regulatory-alert', 'D93F0B', 'CRITICAL or HIGH safety alert or recall');
+
+            const critical = highPriority.filter((r) => r.severity === 'CRITICAL');
+            const high = highPriority.filter((r) => r.severity === 'HIGH');
+
+            const formatSection = (heading, items) => {
+              if (items.length === 0) return '';
+              const lines = items.map((item) => {
+                const dateStr = item.publishedAt ? String(item.publishedAt).slice(0, 10) : 'n/a';
+                const codes =
+                  Array.isArray(item.regulatoryCodes) && item.regulatoryCodes.length > 0
+                    ? ` | Codes: \`${item.regulatoryCodes.join(', ')}\``
+                    : '';
+                const product = item.productOrDevice ? ` | Product: ${item.productOrDevice}` : '';
+                const mfr = item.manufacturerOrCompany ? ` | Manufacturer: ${item.manufacturerOrCompany}` : '';
+                const summary = item.summary ? `\n  > ${String(item.summary).replace(/\s+/g, ' ').slice(0, 280)}` : '';
+                return `- **[${item.jurisdiction} / ${item.recordType}]** [${item.title}](${item.url}) (${dateStr}${product}${mfr}${codes})${summary}`;
+              });
+              return `### ${heading} (${items.length})\n\n${lines.join('\n')}\n`;
+            };
+
+            const weekDate = new Date().toISOString().slice(0, 10);
+            const title = `[RA/QA Digest] ${highPriority.length} CRITICAL/HIGH Regulatory Notice${highPriority.length > 1 ? 's' : ''} (UK MHRA & Health Canada) - ${weekDate}`;
+
+            const body = [
+              'Weekly automated post-market surveillance digest generated by [`zclxsss/medtech-pharma-regulatory-monitor`](https://apify.com/zclxsss/medtech-pharma-regulatory-monitor).',
+              '',
+              `- **Jurisdictions:** UK MHRA (Medical Safety Alerts & Drug Safety Updates), Health Canada Recalls & Safety Alerts`,
+              `- **Keyword Filter:** ${keywords.length > 0 ? keywords.join(', ') : 'All medical device & drug notices'}`,
+              `- **New Notices This Run:** ${records.length} total (${critical.length} CRITICAL, ${high.length} HIGH)`,
+              '',
+              formatSection('CRITICAL Safety Alerts & Class 1 Recalls', critical),
+              formatSection('HIGH Priority Recalls & Urgent Notices', high),
+              '---',
+              '### RA/QA Triage Checklist',
+              '- [ ] Assess impact against active SKUs, UDI-DI / DIN portfolio, and CAPA log',
+              '- [ ] Notify Vigilance / QMS owner for any matched device or drug class',
+              '- [ ] Archive review decision in regulatory compliance binder',
+            ]
+              .filter(Boolean)
+              .join('\n');
+
+            const created = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+              labels: ['raqa-digest', 'regulatory-alert'],
+            });
+
+            core.info(`Opened RA/QA Digest Issue #${created.data.number}: ${created.data.html_url}`);

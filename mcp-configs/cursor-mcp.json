@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "apify-b2b-ai-suite": {
+      "url": "https://mcp.apify.com/?tools=zclxsss/eu-trade-kyb-verifier,zclxsss/api-mcp-breaking-change-monitor,zclxsss/ai-geo-mcp-readiness-auditor,zclxsss/eu-eprel-merchant-compliance-enricher,zclxsss/medtech-pharma-regulatory-monitor",
+      "headers": {
+        "Authorization": "Bearer ${env:APIFY_TOKEN}"
+      }
+    }
+  }
+}

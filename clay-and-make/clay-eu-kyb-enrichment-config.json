@@ -1,0 +1,71 @@
+{
+  "name": "Clay HTTP Enrichment - EU/UK Trade & Customs KYB Verification",
+  "actorId": "zclxsss/eu-trade-kyb-verifier",
+  "actorUrl": "https://apify.com/zclxsss/eu-trade-kyb-verifier",
+  "pricingPerEvent": "$0.008 per entity-verified",
+  "clayHttpApiColumn": {
+    "method": "POST",
+    "endpoint": "https://api.apify.com/v2/acts/zclxsss~eu-trade-kyb-verifier/run-sync-get-dataset-items?timeout=90",
+    "headers": {
+      "Authorization": "Bearer {{APIFY_TOKEN}}",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "entities": [
+        {
+          "referenceId": "{{CRM Account ID}}",
+          "companyName": "{{Company Name}}",
+          "countryCode": "{{Country ISO2}}",
+          "vatNumber": "{{EU VAT Number}}",
+          "eoriNumber": "{{EU EORI Number}}",
+          "lei": "{{GLEIF LEI}}"
+        }
+      ],
+      "requesterVatNumber": "{{YOUR_COMPANY_EU_VAT_NUMBER}}",
+      "enableSanctionsCheck": true,
+      "sanctionsThreshold": 0.78,
+      "maxConcurrency": 2,
+      "requestTimeoutMs": 20000
+    },
+    "removeEmptyFieldsFromRequest": true,
+    "defineFieldPathsToReturn": [
+      "[0].resolvedName",
+      "[0].resolvedCountry",
+      "[0].kybVerdict",
+      "[0].riskScore",
+      "[0].viesConsultationNumber",
+      "[0].vatStatus",
+      "[0].vatNumber",
+      "[0].eoriStatus",
+      "[0].eoriNumber",
+      "[0].leiStatus",
+      "[0].lei",
+      "[0].sanctionsStatus",
+      "[0].complianceFlags",
+      "[0].summary",
+      "[0].checkedAt"
+    ]
+  },
+  "columnMappings": {
+    "KYB Verdict": "{{HTTP API}}?.[0]?.kybVerdict",
+    "KYB Risk Score (0-100)": "{{HTTP API}}?.[0]?.riskScore",
+    "VIES Consultation Proof": "{{HTTP API}}?.[0]?.viesConsultationNumber",
+    "VAT Status": "{{HTTP API}}?.[0]?.vatStatus",
+    "EORI Status": "{{HTTP API}}?.[0]?.eoriStatus",
+    "GLEIF LEI Status": "{{HTTP API}}?.[0]?.leiStatus",
+    "OFAC Sanctions Status": "{{HTTP API}}?.[0]?.sanctionsStatus",
+    "Resolved Legal Name": "{{HTTP API}}?.[0]?.resolvedName",
+    "Compliance Flags": "{{HTTP API}}?.[0]?.complianceFlags?.join(', ')",
+    "KYB Summary": "{{HTTP API}}?.[0]?.summary"
+  },
+  "clayFormulaExamples": {
+    "Auto-Approve Onboarding": "{{KYB Verdict}} === 'VERIFIED' && {{OFAC Sanctions Status}} === 'CLEAR' && {{KYB Risk Score (0-100)}} <= 20",
+    "Zero-Rated EU VAT Audit Ready": "{{VAT Status}} === 'VALID' && !!{{VIES Consultation Proof}}",
+    "Compliance Routing": "{{OFAC Sanctions Status}} === 'POTENTIAL_MATCH' ? 'ESCALATE_SANCTIONS' : ({{KYB Verdict}} === 'VERIFIED' ? 'APPROVE' : 'MANUAL_KYB_REVIEW')"
+  },
+  "setupNotes": [
+    "Supply your own valid EU VAT number in requesterVatNumber so EU VIES returns a legally binding viesConsultationNumber for intra-community zero-rated VAT audits.",
+    "Set Conditional Run on the HTTP API column to: !!{{EU VAT Number}} || !!{{EU EORI Number}} || !!{{GLEIF LEI}} || !!{{Company Name}}.",
+    "Keep Clay HTTP concurrency conservative (<= 3 rows/sec) to respect EU VIES member-state rate limits."
+  ]
+}

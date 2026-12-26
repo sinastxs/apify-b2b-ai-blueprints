@@ -1,0 +1,252 @@
+{
+  "name": "Weekly EU EPREL & Google Merchant (EC:EPREL) Compliance Audit",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Overview — EU EPREL & Google Merchant Audit\n\nRuns every **Monday at 06:00** to validate EU energy-labeled SKUs against the official **EU EPREL** database via Apify Actor [`zclxsss/eu-eprel-merchant-compliance-enricher`](https://apify.com/zclxsss/eu-eprel-merchant-compliance-enricher).\n\n- **Checks:** Official `energyClass`, EU 2023/1669 smartphone repairability scores, SVG/PNG label & PDF fiche links, and Google Merchant Center `EC:EPREL:<id>` certification syntax.",
+        "height": 260,
+        "width": 360,
+        "color": 4
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000101",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, -180]
+    },
+    {
+      "parameters": {
+        "content": "## Setup Instructions\n\n1. **Apify API Token:** Set `APIFY_TOKEN` in your n8n environment variables (or configure Header Auth `Authorization: Bearer <APIFY_TOKEN>` on the Apify node).\n2. **Catalog Feed:** Set `GMC_FEED_URL` or `SHOPIFY_STORE_URL` in n8n env vars (ships with verified sample EPREL `#1375639` Michelin tyre for instant testing).\n3. **Credentials:** Connect **Google Sheets** (`GMC_EC_EPREL_Supplemental`) and **Slack** (`#ecommerce-compliance`).",
+        "height": 260,
+        "width": 380,
+        "color": 5
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000102",
+      "name": "Sticky Note — Setup Instructions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [550, -180]
+    },
+    {
+      "parameters": {
+        "content": "## Supplemental Feed & Alert Routing\n\n- **Compliance Filter:** Isolates non-`COMPLIANT` SKUs needing energy-class fixes or missing `EC:EPREL:` tags.\n- **Parallel Actions:**\n  1. Upserts ready-to-import `id`, `certification`, `energy_efficiency_class`, and official label/fiche URLs into your Google Merchant Supplemental Sheet.\n  2. Sends an actionable discrepancy alert to `#ecommerce-compliance`.",
+        "height": 260,
+        "width": 360,
+        "color": 6
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000103",
+      "name": "Sticky Note — Output Routing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [960, -180]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [1],
+              "triggerAtHour": 6,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000001",
+      "name": "Weekly Schedule Trigger (Mon 06:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/zclxsss~eu-eprel-merchant-compliance-enricher/run-sync-get-dataset-items?token={{$env.APIFY_TOKEN}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"googleMerchantFeedUrl\": \"{{ $env.GMC_FEED_URL || '' }}\",\n  \"shopifyStoreUrl\": \"{{ $env.SHOPIFY_STORE_URL || '' }}\",\n  \"products\": [\n    {\n      \"sku\": \"TYRE-MICHELIN-1375639\",\n      \"eprelId\": \"1375639\",\n      \"declaredEnergyClass\": \"A\",\n      \"title\": \"Michelin EU Tyre (EPREL #1375639)\",\n      \"price\": \"189.00 EUR\"\n    }\n  ],\n  \"ficheLanguage\": \"EN\",\n  \"requireRepairabilityForMobile\": true,\n  \"maxProducts\": 1000,\n  \"maxConcurrency\": 4\n}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000002",
+      "name": "Audit Catalog Against EU EPREL (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300],
+      "notes": "Set GMC_FEED_URL or SHOPIFY_STORE_URL in n8n env vars (and remove the sample products array once your live feed is configured)."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-not-compliant",
+              "leftValue": "={{ $json.complianceStatus }}",
+              "rightValue": "COMPLIANT",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000003",
+      "name": "Filter Non-Compliant / Action-Required SKUs",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [740, 300]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GMC_SUPPLEMENTAL_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "GMC_EC_EPREL_Supplemental",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "id"
+          ],
+          "value": {
+            "id": "={{ $json.sku }}",
+            "gtin": "={{ $json.gtin }}",
+            "certification": "={{ $json.gmcCertificationCsv || ($json.eprelId ? 'EC:EPREL:' + $json.eprelId : '') }}",
+            "energy_efficiency_class": "={{ $json.energyClass || '' }}",
+            "repairability_class": "={{ $json.repairabilityClass || '' }}",
+            "compliance_status": "={{ $json.complianceStatus }}",
+            "compliance_issues": "={{ ($json.complianceIssues || []).join('; ') }}",
+            "label_png_url": "={{ $json.labelPngUrl || '' }}",
+            "fiche_pdf_url": "={{ $json.fichePdfUrl || '' }}",
+            "checked_at": "={{ $json.checkedAt }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000004",
+      "name": "Export EC:EPREL Supplemental Feed Rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1040, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets Merchant Feed"
+        }
+      },
+      "notes": "Connect this Google Sheet directly in Google Merchant Center as a Supplemental Feed using columns id, certification (EC:EPREL:<id>), and energy_efficiency_class."
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#ecommerce-compliance",
+          "mode": "name"
+        },
+        "text": "=:warning: *EU EPREL / Google Merchant Compliance Issue*\n*SKU:* `{{ $json.sku || 'N/A' }}` | *Title:* {{ $json.title || 'Untitled' }}\n*Status:* `{{ $json.complianceStatus }}` | *EPREL ID:* `{{ $json.eprelId || 'MISSING' }}`\n*Declared Energy Class:* `{{ $json.declaredEnergyClass || 'N/A' }}` → *Official EPREL:* `{{ $json.energyClass || 'N/A' }}`\n*EU 2023/1669 Repairability:* `{{ $json.repairabilityClass || 'N/A' }}` (Score: {{ $json.repairabilityIndex ?? 'N/A' }})\n*GMC Fix (`certification`):* `{{ $json.gmcCertificationCsv || 'Manual EPREL registration required' }}`\n*Issues:* {{ ($json.complianceIssues || []).join(', ') || 'None' }}\n*Summary:* {{ $json.summary }}",
+        "otherOptions": {}
+      },
+      "id": "d4e5f6a7-0004-4000-8000-000000000005",
+      "name": "Send Slack Merchant Compliance Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1040, 420],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL_ID",
+          "name": "Slack Ecommerce Bot"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Weekly Schedule Trigger (Mon 06:00)": {
+      "main": [
+        [
+          {
+            "node": "Audit Catalog Against EU EPREL (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Catalog Against EU EPREL (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Filter Non-Compliant / Action-Required SKUs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Non-Compliant / Action-Required SKUs": {
+      "main": [
+        [
+          {
+            "node": "Export EC:EPREL Supplemental Feed Rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Slack Merchant Compliance Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "d4e5f6a7-0004-4000-8000-000000000099",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "apify-portfolio-template-04"
+  },
+  "tags": [
+    {
+      "name": "EPREL"
+    },
+    {
+      "name": "Google Merchant"
+    },
+    {
+      "name": "Apify"
+    }
+  ]
+}

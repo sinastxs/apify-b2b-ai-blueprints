@@ -1,0 +1,251 @@
+{
+  "name": "EU Trade KYB ERP Verification (VIES VAT + EORI + GLEIF LEI)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Overview — EU Trade KYB Verification\n\nAutomatically verifies new EU suppliers from your ERP/CRM webhook against official **EU VIES VAT** (with legally binding consultation number), **EU EORI**, **GLEIF LEI**, and **OFAC sanctions** via Apify Actor [`zclxsss/eu-trade-kyb-verifier`](https://apify.com/zclxsss/eu-trade-kyb-verifier).\n\n- **Trigger:** HTTP `POST /webhook/eu-supplier-kyb`\n- **Endpoint:** `zclxsss~eu-trade-kyb-verifier`\n- **Audit Proof:** Every run archives the VIES `viesConsultationNumber` for EU zero-rated VAT audits.",
+        "height": 260,
+        "width": 360,
+        "color": 4
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000101",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, -200]
+    },
+    {
+      "parameters": {
+        "content": "## Setup Checklist\n\n1. **Apify API Token:** Set `APIFY_TOKEN` in your n8n environment variables (or configure HTTP Header Auth `Authorization: Bearer <APIFY_TOKEN>` on the Apify node).\n2. **Requester VAT:** Set `COMPANY_EU_VAT_NUMBER` (sample valid German VAT: `DE143454214`) so EU VIES returns a legal `viesConsultationNumber`.\n3. **Credentials:** Connect your **Google Sheets** (`VIES_Audit_Log`) and **Slack** (`#finance-compliance`) credentials.\n4. **Test Webhook Body:**\n`{\"referenceId\":\"SUP-1042\",\"companyName\":\"SAP SE\",\"countryCode\":\"DE\",\"vatNumber\":\"DE143454214\",\"eoriNumber\":\"DE4477149\",\"lei\":\"529900D6BF99LW9R2E68\"}`",
+        "height": 260,
+        "width": 380,
+        "color": 5
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000102",
+      "name": "Sticky Note — Setup Instructions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [550, -200]
+    },
+    {
+      "parameters": {
+        "content": "## Output & Alert Routing\n\n- **Always Logged (`Log Legal VIES Proof to Audit Sheet`):** Appends every verified or flagged supplier row—including `kybVerdict`, `riskScore`, and `viesConsultationNumber`—to your compliance ledger.\n- **Exception Alert (`KYB Verdict Not Verified?`):** If `kybVerdict !== \"VERIFIED\"`, posts a formatted review alert with VAT/EORI/LEI/Sanctions status and compliance flags to `#finance-compliance`.",
+        "height": 260,
+        "width": 360,
+        "color": 6
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000103",
+      "name": "Sticky Note — Alert Routing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [960, -200]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "eu-supplier-kyb",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "New EU Supplier Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "eu-supplier-kyb-webhook",
+      "notes": "POST JSON body from your ERP/CRM: { \"referenceId\": \"SUP-1042\", \"companyName\": \"SAP SE\", \"countryCode\": \"DE\", \"vatNumber\": \"DE143454214\", \"eoriNumber\": \"DE4477149\", \"lei\": \"529900D6BF99LW9R2E68\" }"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/zclxsss~eu-trade-kyb-verifier/run-sync-get-dataset-items?token={{$env.APIFY_TOKEN}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"entities\": [\n    {\n      \"referenceId\": {{ JSON.stringify($json.body.referenceId || $json.referenceId || 'SUP-NEW') }},\n      \"companyName\": {{ JSON.stringify($json.body.companyName || $json.companyName || '') }},\n      \"countryCode\": {{ JSON.stringify($json.body.countryCode || $json.countryCode || '') }},\n      \"vatNumber\": {{ JSON.stringify($json.body.vatNumber || $json.vatNumber || '') }},\n      \"eoriNumber\": {{ JSON.stringify($json.body.eoriNumber || $json.eoriNumber || '') }},\n      \"lei\": {{ JSON.stringify($json.body.lei || $json.lei || '') }}\n    }\n  ],\n  \"requesterVatNumber\": \"{{ $env.COMPANY_EU_VAT_NUMBER || 'DE143454214' }}\",\n  \"enableSanctionsCheck\": true,\n  \"sanctionsThreshold\": 0.78,\n  \"maxConcurrency\": 3\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000002",
+      "name": "Verify EU Supplier (Apify KYB)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300],
+      "notes": "Calls Apify Actor zclxsss/eu-trade-kyb-verifier. Set APIFY_TOKEN and COMPANY_EU_VAT_NUMBER in n8n environment variables."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-kyb-not-verified",
+              "leftValue": "={{ $json.kybVerdict }}",
+              "rightValue": "VERIFIED",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000003",
+      "name": "KYB Verdict Not Verified?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [760, 220]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#finance-compliance",
+          "mode": "name"
+        },
+        "text": "=:warning: *EU Supplier KYB Review Required*\n*Ref:* {{ $json.referenceId || 'N/A' }} | *Entity:* {{ $json.resolvedName || $json.inputCompanyName || 'Unknown' }} ({{ $json.resolvedCountry || 'N/A' }})\n*Verdict:* `{{ $json.kybVerdict }}` | *Risk Score:* {{ $json.riskScore }}/100\n*VAT:* {{ $json.vatNumber || 'N/A' }} (`{{ $json.vatStatus }}`) | *VIES Proof:* `{{ $json.viesConsultationNumber || $json.vies?.requestIdentifier || 'NONE' }}`\n*EORI:* {{ $json.eoriNumber || 'N/A' }} (`{{ $json.eoriStatus }}`) | *LEI:* {{ $json.lei || 'N/A' }} (`{{ $json.leiStatus }}`)\n*Sanctions:* `{{ $json.sanctionsStatus }}`\n*Flags:* {{ ($json.complianceFlags || []).join(', ') || 'None' }}\n*Summary:* {{ $json.summary }}",
+        "otherOptions": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000004",
+      "name": "Slack Compliance Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1040, 180],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL_ID",
+          "name": "Slack Compliance Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "VIES_Audit_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "checkedAt": "={{ $json.checkedAt }}",
+            "referenceId": "={{ $json.referenceId }}",
+            "resolvedName": "={{ $json.resolvedName || $json.inputCompanyName }}",
+            "resolvedCountry": "={{ $json.resolvedCountry }}",
+            "kybVerdict": "={{ $json.kybVerdict }}",
+            "riskScore": "={{ $json.riskScore }}",
+            "vatNumber": "={{ $json.vatNumber }}",
+            "vatStatus": "={{ $json.vatStatus }}",
+            "viesRequestIdentifier": "={{ $json.viesConsultationNumber || $json.vies?.requestIdentifier || '' }}",
+            "eoriNumber": "={{ $json.eoriNumber }}",
+            "eoriStatus": "={{ $json.eoriStatus }}",
+            "lei": "={{ $json.lei }}",
+            "leiStatus": "={{ $json.leiStatus }}",
+            "sanctionsStatus": "={{ $json.sanctionsStatus }}",
+            "complianceFlags": "={{ ($json.complianceFlags || []).join('; ') }}",
+            "summary": "={{ $json.summary }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000005",
+      "name": "Log Legal VIES Proof to Audit Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [760, 440],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets Audit Ledger"
+        }
+      },
+      "notes": "Archives the legally binding VIES requestIdentifier (consultationNumber) for EU intra-community VAT zero-rating audits regardless of verdict."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "New EU Supplier Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify EU Supplier (Apify KYB)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify EU Supplier (Apify KYB)": {
+      "main": [
+        [
+          {
+            "node": "KYB Verdict Not Verified?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Legal VIES Proof to Audit Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "KYB Verdict Not Verified?": {
+      "main": [
+        [
+          {
+            "node": "Slack Compliance Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "a1b2c3d4-0001-4000-8000-000000000099",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "apify-portfolio-template-01"
+  },
+  "tags": [
+    {
+      "name": "KYB"
+    },
+    {
+      "name": "EU VAT"
+    },
+    {
+      "name": "Apify"
+    }
+  ]
+}

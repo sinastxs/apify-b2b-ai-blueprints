@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "apify-b2b-ai-suite": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote@0.1.18",
+        "https://mcp.apify.com/?tools=zclxsss/eu-trade-kyb-verifier,zclxsss/api-mcp-breaking-change-monitor,zclxsss/ai-geo-mcp-readiness-auditor,zclxsss/eu-eprel-merchant-compliance-enricher,zclxsss/medtech-pharma-regulatory-monitor"
+      ]
+    }
+  }
+}

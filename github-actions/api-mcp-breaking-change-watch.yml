@@ -1,0 +1,214 @@
+name: API & MCP Breaking-Change Watch
+
+on:
+  schedule:
+    # Run daily at 07:00 UTC
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+    inputs:
+      update_baseline:
+        description: "Update stored Apify snapshot baseline after diffing"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  monitor-api-and-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run zclxsss/api-mcp-breaking-change-monitor and open issue on breaking or security changes
+        uses: actions/github-script@v7
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          MONITOR_TARGETS_JSON: ${{ vars.MONITOR_TARGETS_JSON }}
+          SNAPSHOT_STORE_NAME: ${{ vars.APIFY_SNAPSHOT_STORE_NAME || 'github-api-mcp-monitor-snapshots' }}
+          UPDATE_BASELINE: ${{ inputs.update_baseline || 'true' }}
+        with:
+          script: |
+            const token = process.env.APIFY_TOKEN;
+            if (!token) {
+              core.setFailed('Missing APIFY_TOKEN repository secret.');
+              return;
+            }
+
+            const defaultTargets = [
+              {
+                id: 'petstore-openapi',
+                name: 'Swagger Petstore OpenAPI 3.0',
+                type: 'openapi',
+                url: 'https://petstore3.swagger.io/api/v3/openapi.json',
+              },
+            ];
+
+            let targets = defaultTargets;
+            if (process.env.MONITOR_TARGETS_JSON && process.env.MONITOR_TARGETS_JSON.trim()) {
+              targets = JSON.parse(process.env.MONITOR_TARGETS_JSON);
+            }
+
+            const endpoint =
+              'https://api.apify.com/v2/acts/zclxsss~api-mcp-breaking-change-monitor/run-sync-get-dataset-items?timeout=180';
+
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                targets,
+                snapshotStoreName: process.env.SNAPSHOT_STORE_NAME,
+                updateBaseline: process.env.UPDATE_BASELINE !== 'false',
+                notifyOn: 'BREAKING_ONLY',
+              }),
+            });
+
+            if (!response.ok) {
+              const errText = await response.text();
+              core.setFailed(`Apify API error (${response.status}): ${errText}`);
+              return;
+            }
+
+            const records = await response.json();
+            if (!Array.isArray(records)) {
+              core.setFailed('Unexpected Apify dataset response format.');
+              return;
+            }
+
+            const rows = records.map((r) => [
+              r.targetName || r.targetId || 'unknown',
+              r.targetType || '-',
+              r.status || 'UNKNOWN',
+              String(r.breakingCount ?? 0),
+              String(r.securityAlertCount ?? 0),
+              r.summary || '',
+            ]);
+
+            await core.summary
+              .addHeading('API & MCP Breaking-Change Monitor Results', 2)
+              .addTable([
+                [
+                  { data: 'Target', header: true },
+                  { data: 'Type', header: true },
+                  { data: 'Status', header: true },
+                  { data: 'Breaking', header: true },
+                  { data: 'Security Alerts', header: true },
+                  { data: 'Summary', header: true },
+                ],
+                ...rows,
+              ])
+              .write();
+
+            const fetchErrors = records.filter((r) => r.status === 'FETCH_ERROR');
+            if (records.length > 0 && fetchErrors.length === records.length) {
+              core.warning(
+                `All ${records.length} monitored target(s) returned FETCH_ERROR. Verify upstream URLs, network reachability, or target authentication headers.`,
+              );
+              await core.summary
+                .addRaw(
+                  `\n> **Warning:** All ${records.length} monitored target(s) returned \`FETCH_ERROR\`. No schema diffs could be evaluated.\n`,
+                )
+                .write();
+            } else if (fetchErrors.length > 0) {
+              const failedNames = fetchErrors.map((r) => r.targetName || r.targetId || 'unknown').join(', ');
+              core.warning(
+                `${fetchErrors.length}/${records.length} target(s) returned FETCH_ERROR: ${failedNames}`,
+              );
+            }
+
+            const alerts = records.filter(
+              (r) => r.status === 'BREAKING_CHANGE' || r.status === 'SECURITY_ALERT',
+            );
+
+            if (alerts.length === 0) {
+              core.info(`Checked ${records.length} target(s). No BREAKING_CHANGE or SECURITY_ALERT detected.`);
+              return;
+            }
+
+            const ensureLabel = async (name, color, description) => {
+              try {
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                  color,
+                  description,
+                });
+              } catch (err) {
+                if (err.status !== 422) {
+                  core.warning(`Could not ensure label ${name}: ${err.message}`);
+                }
+              }
+            };
+
+            const hasBreaking = alerts.some((a) => a.status === 'BREAKING_CHANGE' || a.breakingCount > 0);
+            const hasSecurity = alerts.some((a) => a.status === 'SECURITY_ALERT' || a.securityAlertCount > 0);
+
+            const labels = [];
+            if (hasBreaking) {
+              await ensureLabel('breaking-change', 'D93F0B', 'Detected upstream OpenAPI/GraphQL/MCP breaking change');
+              labels.push('breaking-change');
+            }
+            if (hasSecurity) {
+              await ensureLabel('security-alert', 'B60205', 'Detected MCP tool poisoning / rug-pull security alert');
+              labels.push('security-alert');
+            }
+
+            const today = new Date().toISOString().slice(0, 10);
+            const titlePrefix = hasSecurity ? '[SECURITY ALERT]' : '[BREAKING CHANGE]';
+            const title = `${titlePrefix} Upstream API/MCP schema drift detected (${alerts.length} target${alerts.length > 1 ? 's' : ''}) - ${today}`;
+
+            const sanitizeUrl = (rawUrl) => {
+              if (!rawUrl) return 'n/a';
+              try {
+                const urlObj = new URL(String(rawUrl));
+                urlObj.search = '';
+                urlObj.username = '';
+                urlObj.password = '';
+                return urlObj.toString();
+              } catch {
+                return String(rawUrl).split('?')[0];
+              }
+            };
+
+            const sections = alerts.map((record) => {
+              const changeLines = (record.changes || []).slice(0, 30).map((ch) => {
+                return `- **[${ch.severity}]** \`${ch.code}\` at \`${ch.path}\`: ${ch.message}`;
+              });
+
+              return [
+                `### ${record.targetName} (\`${record.targetType}\`)`,
+                `- **Status:** \`${record.status}\``,
+                `- **URL:** ${sanitizeUrl(record.url)}`,
+                `- **Breaking:** ${record.breakingCount ?? 0} | **Security Alerts:** ${record.securityAlertCount ?? 0} | **Deprecations:** ${record.deprecationCount ?? 0}`,
+                `- **Fingerprint:** \`${record.previousFingerprint || 'none'}\` -> \`${record.fingerprint || 'none'}\``,
+                `- **Summary:** ${record.summary}`,
+                '',
+                changeLines.length > 0 ? changeLines.join('\n') : '_No itemized change details returned._',
+              ].join('\n');
+            });
+
+            const body = [
+              'Automated schema drift report generated by [`zclxsss/api-mcp-breaking-change-monitor`](https://apify.com/zclxsss/api-mcp-breaking-change-monitor).',
+              '',
+              ...sections,
+              '',
+              `---`,
+              `Workflow run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            ].join('\n');
+
+            const created = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+              labels,
+            });
+
+            core.info(`Opened GitHub Issue #${created.data.number}: ${created.data.html_url}`);

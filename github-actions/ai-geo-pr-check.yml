@@ -1,0 +1,119 @@
+name: AI-Agent Readiness & GEO PR Check
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+  schedule:
+    # Weekly audit every Monday at 09:00 UTC
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: "Production domain to audit (e.g. stripe.com)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ai-geo-readiness-audit:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Audit production domain with zclxsss/ai-geo-mcp-readiness-auditor
+        uses: actions/github-script@v7
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          TARGET_DOMAIN: ${{ inputs.domain || vars.PRODUCTION_DOMAIN || 'stripe.com' }}
+          MIN_GEO_SCORE: ${{ vars.MIN_GEO_SCORE || '0' }}
+        with:
+          script: |
+            const token = process.env.APIFY_TOKEN;
+            if (!token) {
+              core.setFailed('Missing APIFY_TOKEN repository secret.');
+              return;
+            }
+
+            const domain = (process.env.TARGET_DOMAIN || '').trim();
+            if (!domain) {
+              core.setFailed('Set vars.PRODUCTION_DOMAIN or provide a domain input.');
+              return;
+            }
+
+            const endpoint =
+              'https://api.apify.com/v2/acts/zclxsss~ai-geo-mcp-readiness-auditor/run-sync-get-dataset-items?timeout=120';
+
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                domains: [domain],
+                checkLlmsFull: true,
+                maxConcurrency: 3,
+                requestTimeoutSecs: 12,
+              }),
+            });
+
+            if (!response.ok) {
+              const errText = await response.text();
+              core.setFailed(`Apify API error (${response.status}): ${errText}`);
+              return;
+            }
+
+            const items = await response.json();
+            const audit = Array.isArray(items) ? items.find((i) => i.recordType === 'domain') || items[0] : null;
+            if (!audit) {
+              core.setFailed('No domain audit result returned by Apify Actor.');
+              return;
+            }
+
+            const sub = audit.subScores || {};
+            const bots = audit.robotsAi && audit.robotsAi.summary ? audit.robotsAi.summary : {};
+            const llms = audit.llmsTxt && audit.llmsTxt.llmsTxt ? audit.llmsTxt.llmsTxt : {};
+            const llmsFull = audit.llmsTxt && audit.llmsTxt.llmsFullTxt ? audit.llmsTxt.llmsFullTxt : null;
+            const wellKnown = audit.wellKnown || {};
+            const schema = audit.schemaOrg || {};
+
+            const md = [
+              `## AI-Agent Readiness & GEO Audit: \`${audit.domain || domain}\``,
+              '',
+              `**Overall Score:** \`${audit.overallScore ?? 0} / 100\` | **Grade:** \`${audit.grade || 'N/A'}\` | **Status:** \`${audit.status || 'UNKNOWN'}\``,
+              '',
+              '### Score Breakdown',
+              '',
+              '| Dimension | Score | Key Signal |',
+              '| :--- | :---: | :--- |',
+              `| AI Crawler Access (\`robots.txt\`) | **${sub.crawlerAccessScore ?? 0}** | ${bots.allowed ?? 0}/${bots.total ?? 12} bots allowed (OpenAI Search: ${bots.allowsOpenAiSearch ? 'Yes' : 'No'}, Claude: ${bots.allowsClaude ? 'Yes' : 'No'}, Perplexity: ${bots.allowsPerplexity ? 'Yes' : 'No'}) |`,
+              `| \`/llms.txt\` & \`/llms-full.txt\` | **${sub.llmsTxtScore ?? 0}** | \`/llms.txt\`: ${llms.validSpec ? 'Valid' : llms.found ? 'Found (spec issues)' : 'Missing'} / \`/llms-full.txt\`: ${llmsFull && llmsFull.validSpec ? 'Valid' : llmsFull && llmsFull.found ? 'Found' : 'Missing'} |`,
+              `| Structured Entities (Schema.org JSON-LD) | **${sub.structuredEntityScore ?? 0}** | ${schema.jsonLdBlockCount ?? 0} JSON-LD block(s), types: ${(schema.keyGeoTypesFound || []).join(', ') || 'none'} |`,
+              `| Agent Protocols (\`.well-known\`) | **${sub.agentProtocolScore ?? 0}** | A2A: ${wellKnown.a2a && wellKnown.a2a.valid ? 'Valid' : 'Missing'} · TDMRep: ${wellKnown.tdmrep && wellKnown.tdmrep.valid ? 'Valid' : 'Missing'} · RFC 9728 OAuth: ${wellKnown.oauthProtectedResource && wellKnown.oauthProtectedResource.valid ? 'Valid' : 'Missing'} |`,
+              '',
+              '### Top Issues',
+              ...((audit.topIssues || []).length > 0
+                ? audit.topIssues.map((issue) => `- ${issue}`)
+                : ['- None detected.']),
+              '',
+              '### Recommendations',
+              ...((audit.recommendations || []).length > 0
+                ? audit.recommendations.map((rec) => `- ${rec}`)
+                : ['- Maintain current GEO and AI protocol standards.']),
+              '',
+              '_Powered by [`zclxsss/ai-geo-mcp-readiness-auditor`](https://apify.com/zclxsss/ai-geo-mcp-readiness-auditor)._',
+            ].join('\n');
+
+            await core.summary.addRaw(md).write();
+            core.info(`GEO audit complete for ${audit.domain || domain}: ${audit.overallScore}/100 (Grade ${audit.grade})`);
+
+            const minScore = Number(process.env.MIN_GEO_SCORE || '0');
+            if (minScore > 0 && Number(audit.overallScore ?? 0) < minScore) {
+              core.setFailed(
+                `GEO score ${audit.overallScore} is below required minimum threshold (${minScore}).`,
+              );
+            }

@@ -1,0 +1,61 @@
+{
+  "name": "Clay HTTP Enrichment - AI-Agent Readiness & GEO Lead Scoring",
+  "actorId": "zclxsss/ai-geo-mcp-readiness-auditor",
+  "actorUrl": "https://apify.com/zclxsss/ai-geo-mcp-readiness-auditor",
+  "pricingPerEvent": "$0.006 per domain-audited",
+  "clayHttpApiColumn": {
+    "method": "POST",
+    "endpoint": "https://api.apify.com/v2/acts/zclxsss~ai-geo-mcp-readiness-auditor/run-sync-get-dataset-items?timeout=90",
+    "headers": {
+      "Authorization": "Bearer {{APIFY_TOKEN}}",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "domains": [
+        "{{Company Domain}}"
+      ],
+      "checkLlmsFull": true,
+      "maxConcurrency": 2,
+      "requestTimeoutSecs": 12
+    },
+    "removeEmptyFieldsFromRequest": true,
+    "defineFieldPathsToReturn": [
+      "[0].domain",
+      "[0].status",
+      "[0].overallScore",
+      "[0].grade",
+      "[0].subScores.crawlerAccessScore",
+      "[0].subScores.llmsTxtScore",
+      "[0].subScores.structuredEntityScore",
+      "[0].subScores.agentProtocolScore",
+      "[0].topIssues",
+      "[0].recommendations",
+      "[0].salesPitchHook",
+      "[0].robotsAi.summary.allowsOpenAiSearch",
+      "[0].robotsAi.summary.allowsClaude",
+      "[0].robotsAi.summary.allowsPerplexity",
+      "[0].llmsTxt.llmsTxt.validSpec",
+      "[0].wellKnown.a2a.found"
+    ]
+  },
+  "columnMappings": {
+    "GEO Score (0-100)": "{{HTTP API}}?.[0]?.overallScore",
+    "GEO Grade": "{{HTTP API}}?.[0]?.grade",
+    "Top GEO Issues": "{{HTTP API}}?.[0]?.topIssues?.join(' | ')",
+    "Outbound Sales Pitch Hook": "{{HTTP API}}?.[0]?.salesPitchHook",
+    "AI Crawler Score": "{{HTTP API}}?.[0]?.subScores?.crawlerAccessScore",
+    "llms.txt Score": "{{HTTP API}}?.[0]?.subScores?.llmsTxtScore",
+    "Allows OpenAI SearchBot": "{{HTTP API}}?.[0]?.robotsAi?.summary?.allowsOpenAiSearch",
+    "Has Valid llms.txt": "{{HTTP API}}?.[0]?.llmsTxt?.llmsTxt?.validSpec"
+  },
+  "clayFormulaExamples": {
+    "Lead Qualification Tier": "({{GEO Score (0-100)}} < 50) ? 'Hot GEO Prospect' : (({{GEO Score (0-100)}} < 75) ? 'Warm Optimization Lead' : 'AI-Ready')",
+    "Primary Issue Snippet": "{{HTTP API}}?.[0]?.topIssues?.[0] || 'Missing structured AI agent discovery files'",
+    "Personalized Email First Line": "\"I audited \" + {{Company Domain}} + \" for ChatGPT/Claude/Perplexity readiness — it scored \" + {{GEO Score (0-100)}} + \"/100 (Grade \" + {{GEO Grade}} + \"). \" + {{Outbound Sales Pitch Hook}}"
+  },
+  "setupNotes": [
+    "Store your Apify API token inside Clay HTTP API Account / Secret Headers as Authorization: Bearer <APIFY_TOKEN>.",
+    "Add a Conditional Run formula on the HTTP API column: !!{{Company Domain}} to avoid billing empty rows.",
+    "Apify returns a JSON array; index [0] corresponds to the audited domain for the current Clay row."
+  ]
+}

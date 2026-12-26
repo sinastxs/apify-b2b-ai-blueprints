@@ -1,0 +1,231 @@
+{
+  "name": "EU EPREL + Google Merchant Compliance Enricher (zclxsss)",
+  "flow": [
+    {
+      "id": 1,
+      "module": "gateway:CustomWebHook",
+      "version": 1,
+      "parameters": {
+        "hook": 0,
+        "maxResults": 1
+      },
+      "mapper": {},
+      "metadata": {
+        "designer": {
+          "x": 0,
+          "y": 0
+        },
+        "expect": [
+          {
+            "name": "googleMerchantFeedUrl",
+            "type": "url",
+            "label": "Google Merchant Feed URL (Optional)"
+          },
+          {
+            "name": "shopifyStoreUrl",
+            "type": "url",
+            "label": "Shopify Store URL (Optional)"
+          },
+          {
+            "name": "products",
+            "type": "array",
+            "label": "Direct Products Array (Optional)"
+          },
+          {
+            "name": "ficheLanguage",
+            "type": "text",
+            "label": "EPREL Fiche Language (e.g. EN, DE, FR)"
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "module": "json:CreateJSON",
+      "version": 1,
+      "parameters": {
+        "type": 0
+      },
+      "mapper": {
+        "googleMerchantFeedUrl": "{{ifempty(1.googleMerchantFeedUrl; null)}}",
+        "shopifyStoreUrl": "{{ifempty(1.shopifyStoreUrl; null)}}",
+        "products": "{{ifempty(1.products; emptyarray)}}",
+        "ficheLanguage": "{{ifempty(1.ficheLanguage; \"EN\")}}",
+        "requireRepairabilityForMobile": true,
+        "maxProducts": 500,
+        "maxConcurrency": 4
+      },
+      "metadata": {
+        "designer": {
+          "x": 300,
+          "y": 0
+        },
+        "notes": "Safely serializes the webhook payload (including optional googleMerchantFeedUrl, shopifyStoreUrl, and the 1.products array) into a valid JSON body referenced as {{2.json}} in Module 3."
+      }
+    },
+    {
+      "id": 3,
+      "module": "http:ActionSendData",
+      "version": 3,
+      "parameters": {
+        "handleErrors": true,
+        "useNewZLibDeCompress": true
+      },
+      "mapper": {
+        "url": "https://api.apify.com/v2/acts/zclxsss~eu-eprel-merchant-compliance-enricher/run-sync-get-dataset-items?timeout=180",
+        "method": "post",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer {{YOUR_APIFY_TOKEN}}"
+          },
+          {
+            "name": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "qs": [],
+        "bodyType": "raw",
+        "contentType": "application/json",
+        "parseResponse": true,
+        "timeout": 180,
+        "data": "{{2.json}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 600,
+          "y": 0
+        },
+        "notes": "Calls Apify Actor zclxsss/eu-eprel-merchant-compliance-enricher ($0.005/product-validated) using the serialized JSON payload from Module 2. Replace {{YOUR_APIFY_TOKEN}} with a Make team variable or keychain secret."
+      }
+    },
+    {
+      "id": 4,
+      "module": "builtin:BasicFeeder",
+      "version": 1,
+      "parameters": {},
+      "mapper": {
+        "array": "{{3.data}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 900,
+          "y": 0
+        },
+        "notes": "Iterates over each validated ProductComplianceOutput object returned by the Actor."
+      }
+    },
+    {
+      "id": 5,
+      "module": "builtin:BasicRouter",
+      "version": 1,
+      "mapper": null,
+      "metadata": {
+        "designer": {
+          "x": 1200,
+          "y": 0
+        }
+      },
+      "routes": [
+        {
+          "flow": [
+            {
+              "id": 6,
+              "module": "google-sheets:addRow",
+              "version": 2,
+              "parameters": {
+                "__IMTCONN__": 0
+              },
+              "filter": {
+                "name": "Compliant SKUs -> Supplemental GMC Feed Sheet",
+                "conditions": [
+                  [
+                    {
+                      "a": "{{4.complianceStatus}}",
+                      "b": "COMPLIANT",
+                      "o": "text:equal"
+                    }
+                  ]
+                ]
+              },
+              "mapper": {
+                "spreadsheetId": "{{YOUR_GMC_SUPPLEMENTAL_SHEET_ID}}",
+                "sheetId": "EPREL_Compliant_Feed",
+                "includesHeaders": true,
+                "values": {
+                  "0": "{{4.sku}}",
+                  "1": "{{4.gtin}}",
+                  "2": "{{4.eprelId}}",
+                  "3": "{{4.gmcCertificationCsv}}",
+                  "4": "{{4.energyClass}}",
+                  "5": "{{4.repairabilityClass}}",
+                  "6": "{{4.labelSvgUrl}}",
+                  "7": "{{4.fichePdfUrl}}",
+                  "8": "{{4.checkedAt}}"
+                }
+              },
+              "metadata": {
+                "designer": {
+                  "x": 1500,
+                  "y": -150
+                }
+              }
+            }
+          ]
+        },
+        {
+          "flow": [
+            {
+              "id": 7,
+              "module": "slack:CreateMessage",
+              "version": 4,
+              "parameters": {
+                "__IMTCONN__": 0
+              },
+              "filter": {
+                "name": "Action Required or Non-Compliant -> Merchandising Alert",
+                "conditions": [
+                  [
+                    {
+                      "a": "{{4.complianceStatus}}",
+                      "b": "COMPLIANT",
+                      "o": "text:notequal"
+                    }
+                  ]
+                ]
+              },
+              "mapper": {
+                "channel": "#eu-ecommerce-compliance",
+                "text": "EPREL Compliance Alert [{{4.complianceStatus}}] | SKU: {{4.sku}} | EPREL ID: {{4.eprelId}} | Declared Class: {{4.declaredEnergyClass}} vs Official: {{4.energyClass}} | Issues: {{join(4.complianceIssues; \", \")}} | Summary: {{4.summary}} | Product Page: {{4.productPageUrl}}"
+              },
+              "metadata": {
+                "designer": {
+                  "x": 1500,
+                  "y": 150
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "instant": true,
+    "version": 1,
+    "scenario": {
+      "roundtrips": 1,
+      "maxErrors": 3,
+      "autoCommit": true,
+      "autoCommitTriggerLast": true,
+      "sequential": false,
+      "confidential": false,
+      "dataloss": false,
+      "dlq": false
+    },
+    "designer": {
+      "orphans": []
+    },
+    "zone": "eu2.make.com"
+  }
+}

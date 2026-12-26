@@ -1,0 +1,209 @@
+{
+  "name": "Daily API & Remote MCP Breaking-Change Watch",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Overview — API & MCP Drift Monitor\n\nRuns daily at **08:00** to detect breaking schema changes in vendor **OpenAPI**, **GraphQL**, and **Remote MCP** servers (including MCP tool-poisoning / rug-pull mutations) using Apify Actor [`zclxsss/api-mcp-breaking-change-monitor`](https://apify.com/zclxsss/api-mcp-breaking-change-monitor).\n\n- **Endpoint:** `zclxsss~api-mcp-breaking-change-monitor`\n- **Stateful Baselines:** Stores SHA-256 schema snapshots in Apify Key-Value Store (`api-mcp-monitor-snapshots`).",
+        "height": 260,
+        "width": 360,
+        "color": 4
+      },
+      "id": "b2c3d4e5-0002-4000-8000-000000000101",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, -180]
+    },
+    {
+      "parameters": {
+        "content": "## Setup Instructions\n\n1. **Apify API Token:** Add `APIFY_TOKEN` to your n8n environment variables (or switch the HTTP Request node to Header Auth `Authorization: Bearer <APIFY_TOKEN>`).\n2. **Configure Targets:** Edit the `targets` array in **Run API & MCP Breaking-Change Monitor** with your OpenAPI, GraphQL, or Remote MCP URLs (includes live Swagger Petstore sample).\n3. **Slack Credential:** Connect your Slack OAuth/Bot credential and target channel (`#engineering-alerts`).",
+        "height": 260,
+        "width": 380,
+        "color": 5
+      },
+      "id": "b2c3d4e5-0002-4000-8000-000000000102",
+      "name": "Sticky Note — Setup Instructions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [550, -180]
+    },
+    {
+      "parameters": {
+        "content": "## Filtering & Alert Routing\n\n- **Noise-Free Filter:** `Filter Breaking or Security Alerts` drops `UNCHANGED` and `BASELINE_CREATED` items, passing only `BREAKING_CHANGE` or `SECURITY_ALERT` records.\n- **Slack Escalation:** Posts severity-tagged top changes (`code`, `path`, `message`) directly to `#engineering-alerts` so teams can react before production breaks.",
+        "height": 260,
+        "width": 360,
+        "color": 6
+      },
+      "id": "b2c3d4e5-0002-4000-8000-000000000103",
+      "name": "Sticky Note — Alert Routing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [960, -180]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "b2c3d4e5-0002-4000-8000-000000000001",
+      "name": "Daily Schedule Trigger (08:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/zclxsss~api-mcp-breaking-change-monitor/run-sync-get-dataset-items?token={{$env.APIFY_TOKEN}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"targets\": [\n    {\n      \"id\": \"payments-openapi\",\n      \"name\": \"Payments OpenAPI 3.1\",\n      \"type\": \"openapi\",\n      \"url\": \"https://petstore3.swagger.io/api/v3/openapi.json\"\n    },\n    {\n      \"id\": \"vendor-remote-mcp\",\n      \"name\": \"Vendor Remote MCP Server\",\n      \"type\": \"mcp\",\n      \"url\": \"https://mcp.example.com/mcp\"\n    },\n    {\n      \"id\": \"partner-graphql\",\n      \"name\": \"Partner GraphQL API\",\n      \"type\": \"graphql\",\n      \"url\": \"https://api.example.com/graphql\"\n    }\n  ],\n  \"snapshotStoreName\": \"api-mcp-monitor-snapshots\",\n  \"updateBaseline\": true,\n  \"notifyOn\": \"BREAKING_ONLY\",\n  \"maxConcurrency\": 5\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "b2c3d4e5-0002-4000-8000-000000000002",
+      "name": "Run API & MCP Breaking-Change Monitor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300],
+      "notes": "First run creates SHA-256 baselines in the Apify Key-Value Store (api-mcp-monitor-snapshots). Subsequent runs diff against the stored baseline."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-breaking",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "BREAKING_CHANGE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-security",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "SECURITY_ALERT",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "b2c3d4e5-0002-4000-8000-000000000003",
+      "name": "Filter Breaking or Security Alerts",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [760, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#engineering-alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.status === 'SECURITY_ALERT' ? ':rotating_light: *MCP SECURITY ALERT (Potential Rug-Pull)*' : ':boom: *API Breaking Change Detected*' }}\n*Target:* {{ $json.targetName }} (`{{ $json.targetType }}`)\n*URL:* {{ $json.url }}\n*Status:* `{{ $json.status }}` | *Breaking:* {{ $json.breakingCount }} | *Security:* {{ $json.securityAlertCount }} | *Deprecations:* {{ $json.deprecationCount }}\n*Summary:* {{ $json.summary }}\n*Top Changes:*\n{{ ($json.changes || []).slice(0, 5).map(c => '• [' + c.severity + '] ' + c.code + ' @ `' + c.path + '`: ' + c.message).join('\\n') }}",
+        "otherOptions": {}
+      },
+      "id": "b2c3d4e5-0002-4000-8000-000000000004",
+      "name": "Alert #engineering-alerts on Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1040, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL_ID",
+          "name": "Slack Engineering Bot"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Daily Schedule Trigger (08:00)": {
+      "main": [
+        [
+          {
+            "node": "Run API & MCP Breaking-Change Monitor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run API & MCP Breaking-Change Monitor": {
+      "main": [
+        [
+          {
+            "node": "Filter Breaking or Security Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Breaking or Security Alerts": {
+      "main": [
+        [
+          {
+            "node": "Alert #engineering-alerts on Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "b2c3d4e5-0002-4000-8000-000000000099",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "apify-portfolio-template-02"
+  },
+  "tags": [
+    {
+      "name": "API Monitoring"
+    },
+    {
+      "name": "MCP Security"
+    },
+    {
+      "name": "Apify"
+    }
+  ]
+}

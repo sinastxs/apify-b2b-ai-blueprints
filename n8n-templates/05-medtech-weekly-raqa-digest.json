@@ -1,0 +1,256 @@
+{
+  "name": "Weekly MedTech & Pharma RA/QA Regulatory Digest (UK MHRA + Health Canada)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Overview — Weekly RA/QA Surveillance Digest\n\nPolls **UK MHRA** (Medical Safety Alerts & Drug Safety Updates) and **Health Canada** Recalls every Monday at **07:30** via Apify Actor [`zclxsss/medtech-pharma-regulatory-monitor`](https://apify.com/zclxsss/medtech-pharma-regulatory-monitor).\n\n- **Stateful Deduplication:** `onlyNewSinceLastRun: true` tracks seen records in Apify Key-Value Store (`medtech-regulatory-state`) so teams only see newly published notices.",
+        "height": 260,
+        "width": 380,
+        "color": 4
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000101",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, -180]
+    },
+    {
+      "parameters": {
+        "content": "## Setup Instructions\n\n1. **Apify API Token:** Add `APIFY_TOKEN` to your n8n environment variables (or switch the HTTP Request node to Header Auth `Authorization: Bearer <APIFY_TOKEN>`).\n2. **Source Defaults:** `enableEuEudamed` is set to `false` by default for reliable UK MHRA + Health Canada polling (optional keyword filter in `keywords`).\n3. **Delivery Credentials:** Connect **Gmail** (`raqa-team@example.com`) and **Slack** (`#raqa-regulatory-alerts`).",
+        "height": 260,
+        "width": 400,
+        "color": 5
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000102",
+      "name": "Sticky Note — Setup Instructions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [580, -180]
+    },
+    {
+      "parameters": {
+        "content": "## Severity Filter & Dual-Channel Delivery\n\n- **Triage Filter:** `Filter CRITICAL & HIGH Notices` removes low-priority informational updates.\n- **Digest Builder:** `Format Weekly RA/QA Digest` compiles a structured HTML compliance table for **Gmail** and a compact bulleted alert summary for **Slack** (`#raqa-regulatory-alerts`), firing only when new high-priority notices exist.",
+        "height": 260,
+        "width": 380,
+        "color": 6
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000103",
+      "name": "Sticky Note — Digest Routing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1020, -180]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [1],
+              "triggerAtHour": 7,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000001",
+      "name": "Weekly Monday Trigger (07:30)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/zclxsss~medtech-pharma-regulatory-monitor/run-sync-get-dataset-items?token={{$env.APIFY_TOKEN}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"enableUkMhra\": true,\n  \"mhraDocumentTypes\": [\"medical_safety_alert\", \"drug_safety_update\"],\n  \"enableHealthCanadaRecalls\": true,\n  \"enableHealthCanadaDpd\": false,\n  \"enableEuEudamed\": false,\n  \"keywords\": [],\n  \"maxRecordsPerSource\": 25,\n  \"onlyNewSinceLastRun\": true,\n  \"stateStoreName\": \"medtech-regulatory-state\",\n  \"stateKey\": \"weekly-raqa-digest-v1\"\n}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000002",
+      "name": "Poll UK MHRA & Health Canada (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300],
+      "notes": "onlyNewSinceLastRun=true persists seen record keys in Apify Key-Value Store so you only receive and pay for newly published notices. enableEuEudamed is false by default."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-sev-critical",
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "CRITICAL",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-sev-high",
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "HIGH",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000003",
+      "name": "Filter CRITICAL & HIGH Notices",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "if (!items.length) {\n  return [];\n}\n\nconst criticalCount = items.filter((i) => i.json.severity === 'CRITICAL').length;\nconst highCount = items.filter((i) => i.json.severity === 'HIGH').length;\n\nconst slackLines = items.slice(0, 15).map((i) => {\n  const r = i.json;\n  const codes = Array.isArray(r.regulatoryCodes) && r.regulatoryCodes.length ? ` [${r.regulatoryCodes.join(', ')}]` : '';\n  return `• *[${r.severity}]* (${r.jurisdiction} / ${r.recordType}) <${r.url}|${r.title}>${codes}\\n  _${r.manufacturerOrCompany || 'Unknown manufacturer'} — ${r.publishedAt || 'N/A'}_`;\n});\n\nconst htmlRows = items.map((i) => {\n  const r = i.json;\n  const codes = Array.isArray(r.regulatoryCodes) ? r.regulatoryCodes.join(', ') : '';\n  return `<tr><td><strong>${r.severity}</strong></td><td>${r.jurisdiction}</td><td>${r.recordType}</td><td><a href=\"${r.url}\">${r.title}</a></td><td>${r.manufacturerOrCompany || ''}</td><td>${codes}</td><td>${r.publishedAt || ''}</td></tr>`;\n}).join('');\n\nreturn [\n  {\n    json: {\n      totalAlerts: items.length,\n      criticalCount,\n      highCount,\n      subject: `[RA/QA Digest] ${criticalCount} CRITICAL, ${highCount} HIGH Regulatory Safety Notices`,\n      slackText: `:hospital: *Weekly MedTech & Pharma RA/QA Digest* (${criticalCount} CRITICAL, ${highCount} HIGH)\\n\\n${slackLines.join('\\n')}`,\n      htmlBody: `<h2>Weekly MedTech &amp; Pharma Regulatory Digest</h2><p><strong>${criticalCount} CRITICAL</strong> and <strong>${highCount} HIGH</strong> newly published notices across UK MHRA and Health Canada.</p><table border=\"1\" cellpadding=\"6\" cellspacing=\"0\"><thead><tr><th>Severity</th><th>Jurisdiction</th><th>Type</th><th>Title</th><th>Manufacturer</th><th>Codes</th><th>Published</th></tr></thead><tbody>${htmlRows}</tbody></table>`\n    }\n  }\n];"
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000004",
+      "name": "Format Weekly RA/QA Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [980, 300]
+    },
+    {
+      "parameters": {
+        "sendTo": "raqa-team@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.htmlBody }}",
+        "options": {}
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000005",
+      "name": "Email RA/QA Regulatory Digest (Gmail)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1240, 200],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "RA/QA Alerts Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#raqa-regulatory-alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.slackText }}",
+        "otherOptions": {}
+      },
+      "id": "e5f6a7b8-0005-4000-8000-000000000006",
+      "name": "Post RA/QA Digest to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1240, 420],
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL_ID",
+          "name": "Slack RA/QA Bot"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Weekly Monday Trigger (07:30)": {
+      "main": [
+        [
+          {
+            "node": "Poll UK MHRA & Health Canada (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll UK MHRA & Health Canada (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Filter CRITICAL & HIGH Notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter CRITICAL & HIGH Notices": {
+      "main": [
+        [
+          {
+            "node": "Format Weekly RA/QA Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Weekly RA/QA Digest": {
+      "main": [
+        [
+          {
+            "node": "Email RA/QA Regulatory Digest (Gmail)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post RA/QA Digest to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "e5f6a7b8-0005-4000-8000-000000000099",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "apify-portfolio-template-05"
+  },
+  "tags": [
+    {
+      "name": "MedTech"
+    },
+    {
+      "name": "RA/QA"
+    },
+    {
+      "name": "Apify"
+    }
+  ]
+}
